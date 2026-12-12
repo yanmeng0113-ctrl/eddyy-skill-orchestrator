@@ -7,6 +7,7 @@
   "properties": {
     "scope": {
       "type": "string",
+      "pattern": "\\S",
       "description": "Concise summary of the global user goal."
     },
     "macro_mode": {
@@ -63,25 +64,26 @@
       "required": ["tier_id", "role", "tools", "execution_mode", "gate", "expected_output"],
       "properties": {
         "tier_id": { "$ref": "#/definitions/tierId" },
-        "role": { "type": "string", "description": "Functional role of this tier in the current task." },
+        "role": { "type": "string", "pattern": "\\S", "description": "Functional role of this tier in the current task." },
         "tools": {
           "type": "array",
-          "items": { "type": "string" },
+          "items": { "type": "string", "pattern": "\\S" },
           "minItems": 1,
           "description": "Skill names or MCP tool identifiers assigned to this tier."
         },
         "node_id": {
           "type": "string",
-          "description": "Optional unique node identifier for node-level checkpointing and DAG dependencies."
+          "pattern": "^[^,\\s](?:[^,]*[^,\\s])?$",
+          "description": "Unique within this pipeline, without commas or outer whitespace. A node cannot use another tier's ID."
         },
         "fallback": {
           "type": "array",
-          "items": { "type": "string" },
-          "description": "Optional fallback tools if primary tools are unavailable."
+          "items": { "type": "string", "pattern": "\\S" },
+          "description": "If primary tools are unavailable, alternatives must meet the same gate and budget as the primary tools."
         },
         "depends_on": {
           "type": "array",
-          "items": { "type": "string" },
+          "items": { "type": "string", "pattern": "\\S" },
           "description": "Upstream tiers (planned or satisfied) or node ids that must pass handshake before this tier starts."
         },
         "execution_mode": {
@@ -92,10 +94,11 @@
         "estimated_cost_usd": {
           "type": "number",
           "minimum": 0,
-          "description": "Estimated spend of this tier in USD. Required when gate is cost_confirm or when a paid tool runs under gate auto."
+          "description": "Total USD estimate covering fallback choices and nested work. A paid primary or fallback under auto needs an explicit positive estimate within the approved budget. A cost_confirm gate needs an estimate, which may be inherited from nested work."
         },
         "expected_output": {
           "type": "string",
+          "pattern": "\\S",
           "description": "Verifiable output contract required by downstream tiers."
         },
         "rollback_target": {
@@ -112,8 +115,8 @@
       "type": "object",
       "required": ["tiers"],
       "properties": {
-        "scope": { "type": "string" },
-        "entry_tier": { "$ref": "#/definitions/tierId" },
+        "scope": { "type": "string", "pattern": "\\S" },
+        "entry_tier": { "$ref": "#/definitions/tierId", "description": "Defaults to the first planned tier in this sub-pipeline." },
         "satisfied_tiers": {
           "type": "array",
           "items": { "$ref": "#/definitions/tierId" },

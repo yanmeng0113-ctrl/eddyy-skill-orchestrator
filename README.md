@@ -65,35 +65,13 @@ What you get next: the agent prints a **route card** before tools run (see the i
 
 Prefer a zip? Grab the latest release asset and copy the folder into your skills dir — no git required.
 
-## What's new in 0.6.2
+## Reliability updates on this branch (本次改进)
 
-- **Checkpoint reliability**: checkpoint recovery and budget validation fixed in `scripts/checkpoint_state.py`, with new regression tests (`tests/test_checkpoint_reliability.py`, Python 3.9 compatible).
-- **Cost classification** (on main after the 0.6.2 tag): `scan_inventory.py --classify` now marks spending money (credit/debit cards, ad buys, explicit currency amounts such as `100美元`, `$100`, `200元`) as `cost_sensitive`.
+The latest tagged package is [v0.6.2](https://github.com/yanmeng0113-ctrl/eddyy-skill-orchestrator/releases/tag/v0.6.2). The changes below are in source. See the [changelog](CHANGELOG.md) for release history.
 
-## What's new in 0.6.1
-
-- **Four new domains** in the cross-domain matrix — real-estate marketing, e-commerce & livestream, game development, education & courses — each with its anchors, high-risk actions and routing rules against the existing six.
-- **Evidence, hardened by team review**: source and acceptance are now separate axes, unknown outcomes reconcile against the authoritative status before any rollback or retry, and change sets are redacted by rule (no credential values in messages, diffs, logs or checkpoints).
-
-Earlier "What's new" sections are history; **0.6.2 is the current version**. The main branch, the latest tagged Release package and what is deployed in any given environment are separate states — verify each on its own before relying on it.
-
-## What's new in 0.6.0
-
-- **Evidence labels on every result** — `observed` / `reported` / `inferred`. Tiers feeding delivery need `observed`; a tool's or subagent's "done" stays `reported` until the artifact itself is inspected.
-- **Closing sweep before "done"** — every tier is marked done, partial or unresolved; a pipeline with an unresolved tier is reported as partial, never complete.
-- **No blind retries** — a timeout does not prove a step did not run; check state before repeating anything, above all a publish, send or payment.
-- **Bounded negatives, change-set breakers** — "not found" states the searched scope; configuration changes list the exact change set, dry-run first when supported.
-
-## What's new in 0.5.1
-
-Skill inventory scan now follows directory symlinks (and safely skips symlink loops), so symlink-based custom-skills installs are discovered instead of returning an empty list.
-
-## What's new in 0.5.0
-
-- **Configured vs. Verified Tool Status**: Tool entries clearly distinguish between mere presence (`configured`), tested readiness (`verified` via live probe/call or `--verified`), and missing commands (`unavailable`). Paid and high-risk operations prioritize verified tools.
-- **Node-Level Checkpoint Resume**: Granular node state (`state["nodes"]`) with DAG dependencies, artifact tracking, and targeted invalidation via `rerun --id X` that clears only downstream artifacts while keeping upstream and parallel nodes intact.
-- **Fallback Tool Switching**: Dynamic resilience with `next-tool --id X --unavailable T,...`, selecting the next eligible tool from registered fallbacks after retries.
-- **Real Artifact Acceptance**: Delivery acceptance strictly checks that real artifacts satisfy L1 requirements — a successful tool invocation is not task completion.
+- **Plans and fallback tools** share the same cost and side-effect checks. A read-only query followed by a send still needs approval for the send. The validator accepts an anchor's node ID as a dependency.
+- **Checkpoints** serialize local CLI writers, enforce dependencies and retain outstanding repairs and approvals. If a paid job times out, hold its request until the provider confirms the outcome. See [the recovery example](#recovery).
+- **Installation** checks each destination before replacing it, avoids duplicate upgrades and attempts to restore the previous version if activation fails. Keep the entire `scripts/` directory together.
 
 ## Why (为什么需要)
 
@@ -103,7 +81,7 @@ With dozens of flat Skills and MCP tools an agent tends to skip steps (storyboar
 - **Anchor before derive.** `L2a` (character sheet, design tokens, schema, voice clone) is locked before any `L2b` asset is generated.
 - **Gates by action, not by tier.** `auto`, `cost_confirm`, `high_risk_confirm`, decided from what an action does. A user-approved budget lets paid steps inside it run without per-step prompts.
 - **Checkpoints and bounded retries.** Locked seeds and completed tiers survive pauses and context compaction; a faulty node is re-run at most twice, then escalated.
-- **Light mode.** Two-step linear tasks get a one-line plan, not a route card.
+- **Light mode.** Two routine internal steps without shared anchors need only a one-line plan. Even a single paid or external action gets a gate.
 
 ```text
 Request ─► route card ─► L1 plan ─► L2a anchors ─► L2b derived ─► L3 assemble ─► L4 synthesize ─► L5 deliver
@@ -123,7 +101,8 @@ Request ─► route card ─► L1 plan ─► L2a anchors ─► L2b derived �
 - The gates are applied by the agent after it has looked at what a tool really does. The host's own permission prompts always take precedence, and this skill never suppresses them.
 - `scripts/scan_inventory.py` is an **advisory** keyword classifier over names and descriptions. It matches destructive and external actions in English and Chinese, honours explicit "read-only" wording for the weaker terms, and reports unrecognised tools as `probe_required` instead of `auto`. It cannot see a tool's real behaviour: do not treat its output as a guarantee.
 - `scripts/validate_pipeline.py` checks a written plan: dependencies exist and point upstream, `L2b` depends on `L2a`, `L5` is always `high_risk_confirm`, tools whose names signal an external or destructive action are never `auto`, paid work under `auto` fits a pre-approved budget, and nested gates bubble up.
-- MCP config scanning classifies only server name, command, args and URL host. `env` and `headers` (where secrets live) are never read into classification or written to the output.
+- The scanner uses server names, command words, arguments, URL hosts and declared cost and permission hints. It omits environment and header maps, URL paths and queries, and values of common credential flags. Keep credentials out of names, descriptions and custom metadata. Treat inventories as private.
+- The checkpoint CLI records choices and evidence references. It cannot authenticate an approval, query a provider or prevent a separate tool invocation. The agent must inspect the actual evidence and respect host permissions.
 
 ## Install (安装)
 
@@ -141,13 +120,13 @@ bash install.sh --target /path/to/your/skills      # explicit location, repeatab
 npx skills add yanmeng0113-ctrl/eddyy-skill-orchestrator
 ```
 
-**Manual copy.** `SKILL.md` alone is enough for planning, route cards and gates. Copy `references/`, `assets/` and `scripts/` next to it to get the domain matrix, the plan schema, the validator, the checkpoint tool and the scanner.
+**Manual copy.** `SKILL.md` alone is enough for planning, route cards and gates. Copy `references/`, `assets/`, `agents/` and the complete `scripts/` directory next to it to get the domain matrix, the plan schema, the validator, the checkpoint tool and the scanner.
 
 **Upgrades never delete.** `install.sh` stages the new version, renames the previous install to `eddyy-skill-orchestrator.old-<timestamp>` and moves the staged copy into place. Nothing is removed, so the installer cannot block on a host that puts `rm` behind an approval prompt, and you can roll back by moving the kept directory back. Delete the kept directory yourself when you no longer need it.
 
 ### Compatibility (兼容性)
 
-Works with any host that loads Agent Skills: Claude Code, Cursor, WorkBuddy, `~/.agents`, and **OpenAI Codex**. For Codex the scanner reads skills from the locations [Codex documents](https://developers.openai.com/codex/skills) — `.agents/skills` in every directory from cwd up to the git root, `~/.agents/skills` and `/etc/codex/skills` — plus `$CODEX_HOME/skills` (default `~/.codex/skills`, where Codex keeps its bundled `.system` skills and its skill-installer writes), and MCP servers from the `[mcp_servers.<name>]` tables in `~/.codex/config.toml` (or `$CODEX_HOME/config.toml`) and the project-level `.codex/config.toml`. TOML parsing uses stdlib `tomllib` (Python 3.11+); on 3.9/3.10 the Codex TOML files are skipped silently and everything else still works. As for JSON configs, only `command`, `args` and the URL host are classified; `env`, `env_vars`, `http_headers`, `env_http_headers`, `bearer_token_env_var` and `oauth` are never read into classification or output.
+Works with any host that loads Agent Skills: Claude Code, Cursor, WorkBuddy, `~/.agents`, and **OpenAI Codex**. For Codex the scanner reads skills from the locations [Codex documents](https://developers.openai.com/codex/skills) — `.agents/skills` in every directory from cwd up to the git root, `~/.agents/skills` and `/etc/codex/skills` — plus `$CODEX_HOME/skills` (default `~/.codex/skills`, where Codex keeps its bundled `.system` skills and its skill-installer writes), and MCP servers from the `[mcp_servers.<name>]` tables in `~/.codex/config.toml` (or `$CODEX_HOME/config.toml`) and the project-level `.codex/config.toml`. TOML parsing uses stdlib `tomllib` (Python 3.11+); on 3.9/3.10 the Codex TOML files are skipped silently and everything else still works. As with JSON configs, `env`, `env_vars`, `http_headers`, `env_http_headers`, `bearer_token_env_var` and `oauth` are never read into classification or output.
 
 ### If the scanner misses your skills (扫描不到宿主技能时)
 
@@ -170,15 +149,18 @@ The scanner prints a stderr summary at the end: which roots existed but matched 
 
 ```text
 eddyy-skill-orchestrator/
-├── SKILL.md                      # instructions the agent loads (kept short)
+├── SKILL.md                      # instructions the agent loads
+├── agents/openai.yaml            # display name and suggested starting prompt
 ├── references/tier-mapping-guide.md   # domain matrix, composite MCP splitting, nesting, handshake, gate edge cases
 ├── assets/pipeline-schema.json   # plan schema (nested sub_pipeline, budget, retries)
 ├── assets/example-pipeline.json  # a valid plan to copy
 ├── scripts/
 │   ├── scan_inventory.py         # advisory scanner; also --classify "<text>"
 │   ├── validate_pipeline.py      # plan validator, exit 0/1/2
-│   └── checkpoint_state.py       # init / lock / complete-tier / confirm / rollback / show
-├── evals/evals.json              # 15 behavioural evals incl. near-miss negatives
+│   ├── checkpoint_state.py       # tier and node recovery, holds, confirmations and budget
+│   ├── checkpoint_lock.py        # local CLI write serialization
+│   └── pipeline_io.py            # shared JSON and money checks
+├── evals/evals.json              # 21 behavioural evals incl. near-miss negatives
 ├── tests/                        # unit tests and fixtures
 ├── install.sh   CONTRIBUTING.md   CHANGELOG.md   LICENSE
 ├── docs/route-card.png          # demo image
@@ -199,12 +181,34 @@ python3 scripts/validate_pipeline.py assets/example-pipeline.json # validate a p
 python3 scripts/checkpoint_state.py init --scope "30s Trailer" --entry L1
 python3 scripts/checkpoint_state.py lock --key protagonist_seed --value seed_849201_ref.png
 python3 scripts/checkpoint_state.py complete-tier --tier L3 --output timeline.json --next-tier L4 --status awaiting_confirmation
-python3 scripts/checkpoint_state.py confirm --tier L4 --note "USD 18 approved"
-python3 scripts/checkpoint_state.py rollback --to L2b --reason "face drift in scene 3"
 python3 scripts/checkpoint_state.py show --brief
 ```
 
-A corrupt state file is never silently reset: the command fails with exit code 4 and keeps a copy. Use `--file` or `$L0_STATE_FILE` to keep one state file per project.
+Use `--file` or `$L0_STATE_FILE` to isolate each workflow. After a real approval, run `confirm --tier L4 --note "approved scope and cost"` against the matching state. Exit 3 means a budget or retry stop. Exit 4 means the state is unreadable or corrupt. Keep the original and inspect the backup before any reset.
+
+<a id="recovery"></a>
+## Recovery example (超时与恢复)
+
+The following local simulation uses a separate state file and makes no service calls. Register each node before recording success or failure, with its dependencies registered first. Unrecognized IDs and cycles are rejected. Updating a tool leaves unspecified dependencies intact.
+
+```bash
+state=.l0-state.demo.json
+demo_checkpoint() { python3 scripts/checkpoint_state.py --file "$state" "$@"; }
+demo_checkpoint init --scope "Render recovery demo" --entry L4
+demo_checkpoint node-add --id render --tool kling --fallback runway
+demo_checkpoint budget --approved 15 --spent 0 --next-cost 12
+# Simulate a lost response to the first job. Preserve a non-secret reference.
+demo_checkpoint node-hold --id render --reference demo-order-17
+demo_checkpoint show --brief
+# Only after inspecting the provider's receipt and actual artifact
+demo_checkpoint node-complete --id render --evidence demo-receipt-17 --artifact clip-1.mp4
+```
+
+For a **confirmed failure**, use `node-fail --id render --evidence REF` instead of recording success. Check the actual charge and remaining budget before `rerun --id render`. A held node blocks retries, fallback selection and upstream invalidation until reconciled. A failed node invalidates dependent artifact references while keeping the files and independent branches intact. A pending delivery stays pending.
+
+`budget` compares actual spend and the proposed cost in USD. It records the supplied spend on success and never reserves funds or books the proposed cost. Include outstanding commitments and the entire concurrent batch in the proposal. Use one coordinator for spending decisions. The write lock protects individual CLI updates on a local filesystem, not external orders or distributed workers.
+
+**Compatibility.** Preserve the full scripts folder on upgrade. Existing v1/v2 tier checkpoints still migrate. A v3 file with missing dependencies or cycles must be repaired before resuming. For a workflow using request holds, finish reconciliation with this version before using an older CLI.
 
 ## License
 

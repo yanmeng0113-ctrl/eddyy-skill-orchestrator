@@ -1,0 +1,4 @@
+interface:
+  display_name: "Eddyy Skill Orchestrator"
+  short_description: "Coordinate Skills and MCP tools with budgets and checkpoints"
+  default_prompt: "Use $eddyy-skill-orchestrator to plan this workflow, reuse verified inputs and flag any paid or external actions."

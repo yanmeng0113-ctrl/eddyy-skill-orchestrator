@@ -7,7 +7,8 @@ All vocabulary lives in `scripts/scan_inventory.py`. Patterns match **normalised
 1. Pick the list:
    - `_TIER_TERMS`: tier vocabulary for `L0-Ambient`, `L1`, `L2a`, `L2b`, `L3`, `L4`.
    - `_DESTRUCTIVE_*`: irreversible whatever the wording (never downgraded by "read-only").
-   - `_EXTERNAL_*`: visible outside the workspace or spends real money (a clear "read-only" statement downgrades them).
+   - `_WRITE_*`: explicit writes, even if another clause mentions a read-only check.
+   - `_EXTERNAL_*`: ambiguous external terms where a clear read-only declaration can matter.
    - `_COST_STRONG_*`: paid services; safe to apply to tool names. `_COST_HINT_*`: only meaningful in prose (credit, balance).
    - `_ZH_NEUTRAL`: Chinese words that look risky but are ordinary nouns (发布会, 线上线下 ...).
 2. Prefer verb-object phrases (`publish to`, `drop table`, `发布到`) over bare words that also appear in harmless contexts.
@@ -27,18 +28,9 @@ python3 -m unittest discover -s tests -p "test_*.py" -v
 
 ## Releasing this repo (发布到 GitHub)
 
-1. Replace `yanmeng0113-ctrl` in `README.md` (2 occurrences: the clone URL and the `npx skills add` line) with your GitHub account name.
-2. Run the suite once more: `python3 -m unittest discover -s tests -p "test_*.py" -v` (80 tests, all green) and `bash -n install.sh`.
-3. Commit, tag and publish:
-
-```bash
-git add -A && git commit -m "release: v0.5.0"
-git tag -a v0.5.0 -m "v0.5.0"
-git push origin main --tags
-```
-
-4. Create the GitHub Release from the tag and attach the packaged zip, so users can install without cloning.
-5. Move the "Unreleased" heading in `CHANGELOG.md` to the released version number, and open a new "Unreleased" section above it.
+1. Check the exact candidate commit. Run the unit tests, `bash -n install.sh` and `git diff --check`. Check Linux and Windows CI and exercise any changed scenarios in `evals/evals.json`.
+2. Test the installed copy in an empty directory. Package `SKILL.md`, `agents/`, `assets/`, `references/`, all Python modules in `scripts/` and the license. Exclude local state, inventory files and bytecode.
+3. For an approved release, move the unreleased changes under the new version in `CHANGELOG.md` and update the README. Tag the tested release commit, attach the package and verify its contents separately.
 
 ### Windows notes for contributors
 

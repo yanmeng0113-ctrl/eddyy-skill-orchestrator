@@ -138,9 +138,16 @@ class TestInstaller(unittest.TestCase):
             r = _run([self._bash(), str(REPO_ROOT / "install.sh"), "--target", tmp, "--no-scan"])
             self.assertEqual(r.returncode, 0, (r.stdout or "") + (r.stderr or ""))
             dest = Path(tmp) / "eddyy-skill-orchestrator"
-            for rel in ("SKILL.md", "references/tier-mapping-guide.md", "assets/pipeline-schema.json",
+            for rel in ("SKILL.md", "agents/openai.yaml", "references/tier-mapping-guide.md", "assets/pipeline-schema.json",
+                        "scripts/checkpoint_lock.py", "scripts/pipeline_io.py",
                         "scripts/scan_inventory.py", "scripts/validate_pipeline.py", "scripts/checkpoint_state.py"):
                 self.assertTrue((dest / rel).exists(), rel)
+            for command in (["validate_pipeline.py", "../assets/example-pipeline.json"],
+                            ["checkpoint_state.py", "--file", str(Path(tmp) / "demo.json"),
+                             "init", "--scope", "installed"]):
+                result = subprocess.run([sys.executable, "-I", "-B", *command], cwd=dest / "scripts",
+                                        timeout=20, capture_output=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
             self.assertFalse((dest / "evals").exists())
             self.assertFalse(list((dest / "scripts").glob("__pycache__")))
 
