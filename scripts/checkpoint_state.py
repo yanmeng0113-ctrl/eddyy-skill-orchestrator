@@ -97,6 +97,23 @@ def _record_tier_completion(state: dict, tier: str, artifacts: list[str]) -> Non
     }
 
 
+def _begin_recovery(state: dict, kind: str, target: str, invalidated: set[str]) -> None:
+    """Retain unfinished parallel repairs and the original return point."""
+    previous = state.get("recovery")
+    if not isinstance(previous, dict):
+        previous = {}
+    nodes = state["nodes"]
+    pending = {nid for nid in invalidated if nodes[nid].get("status") == "needs_rerun"}
+    pending.update(
+        nid for nid in previous.get("nodes", [])
+        if nid in nodes and nodes[nid].get("status") != "completed"
+    )
+    state["recovery"] = {
+        "kind": kind, "target": target, "nodes": sorted(pending),
+        "resume_tier": previous.get("resume_tier", state["current_tier"]),
+    }
+
+
 def _refresh_recovery_position(state: dict, status_after: str = "in_progress") -> None:
     recovery = state.get("recovery")
     if not isinstance(recovery, dict):
@@ -104,7 +121,7 @@ def _refresh_recovery_position(state: dict, status_after: str = "in_progress") -
     nodes = state["nodes"]
     affected = [
         node_id for node_id in recovery.get("nodes", [])
-        if node_id in nodes and nodes[node_id].get("status") == "needs_rerun"
+        if node_id in nodes and nodes[node_id].get("status") != "completed"
     ]
     ready = [
         node_id for node_id in affected
@@ -137,7 +154,7 @@ def _refresh_recovery_position(state: dict, status_after: str = "in_progress") -
             state.pop("current_node", None)
         else:
             state["current_node"] = next_node
-    state["status"] = status_after
+    state["status"] = "in_progress" if status_after == "completed" else status_after
 
 
 def _validated_money(value: object, label: str) -> float:
@@ -391,7 +408,6 @@ def cmd_rollback(path: Path, args: argparse.Namespace) -> None:
         raise StateError(f"retry limit reached for {target} ({used}/{state['max_retries']}). "
                          "Stop and escalate to the user with what failed and what was tried.", EXIT_RETRY)
     state["retries"][target] = used + 1
-    resume_tier = state["current_tier"]
     target_key = _tier_sort_key(target)
     stage_tiers = {
         tier for tier in state["completed_tiers"]
@@ -416,17 +432,13 @@ def cmd_rollback(path: Path, args: argparse.Namespace) -> None:
             state["nodes"].get(node_id, {}).get("tier_id") == done for node_id in affected
         ):
             del state["completed_tiers"][done]
+    _begin_recovery(state, "stage", target, affected)
     state["current_tier"] = target
     state.pop("current_node", None)
     state["status"] = "rolled_back"
     state["last_rollback"] = {
         "to": target, "reason": args.reason or "", "timestamp": _now(),
         "invalidated_nodes": sorted(affected), "invalidated_tiers": sorted(stage_tiers, key=_tier_sort_key),
-    }
-    state["recovery"] = {
-        "kind": "stage", "target": target, "nodes": sorted(
-            node_id for node_id in affected if state["nodes"][node_id].get("status") == "needs_rerun"
-        ), "resume_tier": resume_tier,
     }
     save_state(path, state)
     msg = f"[L0-State] Rolled back to {target} (retry {used + 1}/{state['max_retries']})."
@@ -451,12 +463,12 @@ def cmd_show(path: Path, args: argparse.Namespace) -> None:
     if state.get("nodes"):
         nodes_summary = ", ".join(f"{k}:{v.get('status')}" for k, v in state["nodes"].items())
         print(f"Nodes: {nodes_summary}")
-    if state.get("current_node"):
-        print(f"NEXT: re-run node {state['current_node']}.")
-    elif state["status"] == "awaiting_confirmation":
+    if state["status"] == "awaiting_confirmation":
         print(f"NEXT: ask the user for go/no-go before {state['current_tier']}, then run `confirm`.")
     elif state["status"] == "escalated":
         print("NEXT: retry limit hit. Report to the user; do not continue automatically.")
+    elif state.get("current_node"):
+        print(f"NEXT: re-run node {state['current_node']}.")
     elif state["status"] == "completed":
         print("NEXT: nothing, the pipeline is complete.")
     else:
@@ -559,7 +571,7 @@ def cmd_rerun(path: Path, args: argparse.Namespace) -> None:
         if any(state["nodes"].get(nid, {}).get("tier_id") == tier for nid in downstream):
             del state["completed_tiers"][tier]
 
-    resume_tier = state["current_tier"]
+    _begin_recovery(state, "node", node_id, downstream)
     node_tier = state["nodes"][node_id].get("tier_id")
     state.pop("current_node", None)
     if _is_tier_id(node_tier):
@@ -577,10 +589,6 @@ def cmd_rerun(path: Path, args: argparse.Namespace) -> None:
         "timestamp": _now(),
         "downstream": sorted(downstream),
         "invalidated_tiers": affected_tiers,
-    }
-    state["recovery"] = {
-        "kind": "node", "target": node_id, "nodes": sorted(downstream),
-        "resume_tier": resume_tier,
     }
     save_state(path, state)
     print(

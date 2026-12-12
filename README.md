@@ -178,7 +178,7 @@ eddyy-skill-orchestrator/
 │   ├── scan_inventory.py         # advisory scanner; also --classify "<text>"
 │   ├── validate_pipeline.py      # plan validator, exit 0/1/2
 │   └── checkpoint_state.py       # init / lock / complete-tier / confirm / rollback / show
-├── evals/evals.json              # 14 behavioural evals incl. near-miss negatives
+├── evals/evals.json              # 15 behavioural evals incl. near-miss negatives
 ├── tests/                        # unit tests and fixtures
 ├── install.sh   CONTRIBUTING.md   CHANGELOG.md   LICENSE
 ├── docs/route-card.png          # demo image

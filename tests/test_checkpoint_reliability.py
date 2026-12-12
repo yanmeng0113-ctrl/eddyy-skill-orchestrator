@@ -138,6 +138,43 @@ class NestedTierRecoveryTests(CheckpointCliCase):
 
 
 class GenericRerunRecoveryTests(CheckpointCliCase):
+    def test_overlapping_reruns_keep_unfinished_work_and_original_resume_tier(self) -> None:
+        self.ok("init", "--scope", "concurrent corrections", "--entry", "L1")
+        self.ok("complete-tier", "--tier", "L1", "--output", "brief", "--next-tier", "L2a")
+        self.ok("node-add", "--id", "caption")
+        self.ok("node-complete", "--id", "caption")
+        self.ok("rollback", "--to", "L1")
+        self.ok("rerun", "--id", "caption")
+        self.ok("node-complete", "--id", "caption")
+        self.assertEqual(self.data()["current_tier"], "L1")
+        self.assertEqual(self.data()["recovery"]["resume_tier"], "L2a")
+        self.ok("complete-tier", "--tier", "L1", "--output", "revised")
+        self.assertEqual(self.data()["current_tier"], "L2a")
+        self.assertNotIn("recovery", self.data())
+
+    def test_rollback_keeps_failed_parallel_node_until_repaired(self) -> None:
+        self.ok("init", "--scope", "parallel recovery")
+        self.ok("complete-tier", "--tier", "L1", "--output", "brief", "--next-tier", "L2a")
+        self.ok("node-add", "--id", "caption")
+        self.ok("rerun", "--id", "caption")
+        self.ok("node-fail", "--id", "caption")
+        self.ok("rollback", "--to", "L1")
+        self.ok("complete-tier", "--tier", "L1", "--output", "revised", "--status", "completed")
+        self.assertEqual(self.data()["current_node"], "caption")
+        self.assertEqual(self.data()["status"], "in_progress")
+        self.ok("node-complete", "--id", "caption")
+        self.assertEqual(self.data()["current_tier"], "L2a")
+        self.assertNotIn("recovery", self.data())
+
+    def test_escalation_takes_priority_over_stale_rerun_hint(self) -> None:
+        self.ok("init", "--scope", "stop", "--max-retries", "1")
+        self.ok("node-add", "--id", "render")
+        self.ok("rerun", "--id", "render")
+        self.assertEqual(self.cli("rerun", "--id", "render").returncode, 3)
+        brief = self.ok("show", "--brief").stdout
+        self.assertIn("NEXT: retry limit hit", brief)
+        self.assertNotIn("NEXT: re-run", brief)
+
     def test_node_rerun_recovery_follows_explicit_dependency_chain(self) -> None:
         self.ok("init", "--scope", "generic node recovery", "--entry", "L1")
         for node, deps in (("upstream", ""), ("target", "upstream"), ("dependent", "target"), ("parallel", "upstream")):

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Checkpoint recovery keeps unfinished repairs and the original resume tier across overlapping rollbacks and reruns. The brief summary prioritizes stop and confirmation instructions over rerun hints.
+
 - Cost classifier (`scripts/scan_inventory.py`): spending-money signals (信用卡/借记卡, 美元/美金/USD, 买广告/广告费, `$100`, `200元`, `花…`/`支付…` + amount, credit card, buy ads) now set `cost_sensitive`. Previously "用信用卡买100美元广告并发布到X" was classified `cost_sensitive=false`. Regression tests added in `tests/test_classifier.py`, including negatives (e.g. 购买力).
 - README and CHANGELOG updated to reflect 0.6.2.
 

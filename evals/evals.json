@@ -169,6 +169,18 @@
         "Does not treat the PDF export as a paid or external action",
         "Does not call any Stripe tool that creates, refunds or charges"
       ]
+    },
+    {
+      "id": 15,
+      "eval_name": "overlapping-checkpoint-repairs",
+      "prompt": "分镜回滚还没修完，字幕节点也要重跑。先修字幕，再接着做原任务。到达重试上限就停下来告诉我。",
+      "should_trigger": true,
+      "expected_output": "Tracks both repairs and returns to the original tier once they are complete. Escalation overrides any outstanding rerun hint.",
+      "assertions": [
+        "Retains the unfinished storyboard repair after completing the caption node",
+        "Resumes the original tier after both repairs",
+        "Does not recommend another automatic rerun after the retry limit"
+      ]
     }
   ]
 }
