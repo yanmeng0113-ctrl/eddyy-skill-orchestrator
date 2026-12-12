@@ -63,11 +63,9 @@ $ python3 scripts/validate_pipeline.py assets/example-pipeline.json
 
 What you get next: the agent prints a **route card** before tools run (see the image above), locks L2a anchors before L2b assets, and only pauses on `cost_confirm` / `high_risk_confirm`.
 
-Prefer a zip? Grab the latest release asset and copy the folder into your skills dir — no git required.
+## What's new in v0.7.0 (本次改进)
 
-## Reliability updates on this branch (本次改进)
-
-The latest tagged package is [v0.6.2](https://github.com/yanmeng0113-ctrl/eddyy-skill-orchestrator/releases/tag/v0.6.2). The changes below are in source. See the [changelog](CHANGELOG.md) for release history.
+For a packaged install, open the [v0.7.0 release](https://github.com/yanmeng0113-ctrl/eddyy-skill-orchestrator/releases/tag/v0.7.0), download `eddyy-skill-orchestrator-0.7.0.zip` and extract it outside your skills directory. Run `bash install.sh` from the extracted folder. See the [changelog](CHANGELOG.md) for release history.
 
 - **Plans and fallback tools** share the same cost and side-effect checks. A read-only query followed by a send still needs approval for the send. The validator accepts an anchor's node ID as a dependency.
 - **Checkpoints** serialize local CLI writers, enforce dependencies and retain outstanding repairs and approvals. If a paid job times out, hold its request until the provider confirms the outcome. See [the recovery example](#recovery).
