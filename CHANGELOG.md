@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Protect concurrent CLI checkpoint writes on local filesystems. Reject invalid dependencies, unknown completion IDs and ambiguous JSON. Register nodes in upstream order before marking them complete or failed.
+- Add `node-hold` and evidence-based reconciliation. Block retry, fallback and invalidation while a request is unresolved. Preserve the pending delivery gate across upstream repairs.
+- Apply the same gates to primary and fallback tools. Check decimal budgets consistently across plans and checkpoints, validate entry tiers and allow L2a node aliases.
+- Recognize remote Git writes and mixed read/write instructions. Isolate malformed MCP entries, ignore common credential arguments, honor declared risk and skip installer backups.
+- Protect install destinations, deduplicate aliases and restore the previous version on activation failure. Include Codex display metadata. Keep the complete scripts directory when upgrading.
+- Clarify routing, checkpoint scope and acceptance criteria. Add behavioral scenarios for single remote actions, lookups, uncertain charges, mixed actions, fallbacks and recovery.
+- Checkpoint recovery keeps unfinished repairs and the original resume tier across overlapping rollbacks and reruns. The brief summary prioritizes stop and confirmation instructions over rerun hints.
+
 - Cost classifier (`scripts/scan_inventory.py`): spending-money signals (信用卡/借记卡, 美元/美金/USD, 买广告/广告费, `$100`, `200元`, `花…`/`支付…` + amount, credit card, buy ads) now set `cost_sensitive`. Previously "用信用卡买100美元广告并发布到X" was classified `cost_sensitive=false`. Regression tests added in `tests/test_classifier.py`, including negatives (e.g. 购买力).
 - README and CHANGELOG updated to reflect 0.6.2.
 

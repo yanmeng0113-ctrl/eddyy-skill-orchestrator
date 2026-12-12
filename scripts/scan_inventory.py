@@ -23,6 +23,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import shutil
 import sys
 from pathlib import Path
@@ -56,7 +57,8 @@ def _en(phrases: list[str]) -> re.Pattern:
     (``comfy ?ui`` matches both "comfyui" and "comfy ui"). Phrases may contain regex.
     """
     alts = "|".join(p.replace(" ?", r"\s*").replace(" ", r"\s+") for p in phrases)
-    return re.compile(rf"\b(?:{alts}){_SUFFIX}\b")
+    # English actions can touch a Chinese word without any space (用Kling渲染).
+    return re.compile(rf"\b(?:{alts}){_SUFFIX}\b", re.ASCII)
 
 
 def _zh(terms: list[str]) -> re.Pattern:
@@ -87,9 +89,9 @@ _TIER_TERMS: dict[str, tuple[list[str], list[str]]] = {
     "L1": (
         ["plan", "planning", "script", "screenplay", "architect", "architecture", "spec",
          "specification", "prd", "strategy", "outline", "schema", "research", "search",
-         "brave", "tavily", "perplexity", "exa", "firecrawl", "crawl", "scrape", "audit",
+         "brave", "tavily", "perplexity", "exa", "fire ?crawl", "crawl", "scrape", "audit",
          "brainstorm", "interview", "product selection", "lookup", "browser automation"],
-        ["规划", "脚本", "剧本", "大纲", "立项", "调研", "检索", "搜索", "查询", "爬虫",
+        ["规划", "脚本", "剧本", "大纲", "立项", "调研", "检索", "搜索", "查询", "查出", "爬虫",
          "抓取", "架构", "需求", "设定", "世界观", "蓝图", "策划"],
     ),
     "L2a": (
@@ -100,13 +102,13 @@ _TIER_TERMS: dict[str, tuple[list[str], list[str]]] = {
          "表结构", "品牌规范", "视觉规范", "骨骼"],
     ),
     "L2b": (
-        ["txt2img", "text to image", "flux", "midjourney", "sdxl", r"comfy ?ui", r"dall ?e",
+        ["txt2img", "text to image", "flux", "mid ?journey", "sdxl", r"comfy ?ui", r"dall ?e",
          "ideogram", "kolors", "generate image", "image generation", "create image",
          "keyframe", "illustration", "tts", r"eleven ?labs", "suno", "udio",
          "generate music", "voiceover", "build component", "variant", "sql", "copywriting",
          "translate", "3d mesh", "blender"],
         ["文生图", "生图", "分镜图", "关键帧", "插画", "配音", "语音合成", "音效", "配乐",
-         "文案", "翻译", "字幕", "组件", "模块", "图表", "建模"],
+         "文案", "翻译", "字幕", "组件", "模块", "图表", "折线图", "建模"],
     ),
     "L3": (
         ["storyboard", "timeline", "sequencer", "assemble", "assembly", "integrate",
@@ -118,7 +120,7 @@ _TIER_TERMS: dict[str, tuple[list[str], list[str]]] = {
     "L4": (
         ["img2video", "image to video", "text to video", "txt2video", "generate video",
          "video generation", "sora", "runway", "kling", "luma", "pika", "hailuo", r"veo\d*",
-         r"wan\s?2\w*", "seedance", "render", "ffmpeg", "transcode", "compile", "docker build",
+         r"wan\s?2\w*", "seedance", "seed dance", "render", "ffmpeg", "transcode", "compile", "docker build",
          "pdf export"],
         ["图生视频", "文生视频", "视频生成", "视频合成", "渲染", "导出", "成片", "压制",
          "混音", "母带", "编译", "打包", "可灵", "即梦", "海螺"],
@@ -149,35 +151,53 @@ _DESTRUCTIVE_EN = _en([
     r"live\s+(?:environment|site|database|system)",
 ])
 _DESTRUCTIVE_ZH = _zh([
-    "删库", "删除(?:文件|数据|分支|仓库|账号|账户|数据库|线上|生产)",
+    "删库", "(?:删除|删掉)(?:目标|指定|旧|远程|当前)?(?:文件|数据|分支|仓库|账号|账户|数据库|线上|生产)",
     "清空(?:数据|数据库|表)", "强制覆盖", "覆盖(?:原文件|线上|生产)", "强制推送",
     "重置(?:数据库|线上)", "修改权限",
 ])
 
-# External: visible outside the workspace or spends real money. Weak: a clear
-# read-only statement downgrades them.
-_EXTERNAL_EN = _en([
-    "publish", "deploy", "deployment", "send email", "send mail", "send message",
-    "send sms", "send dm", "email blast", "mass email", "post social", "post to social",
-    "tweet", "terraform", "kubectl apply", "payment", "stripe", "paypal",
+# Explicit write actions survive a read-only claim elsewhere in a composite
+# description. Keep ambiguous nouns (e.g. "Stripe deployment report") separate.
+_WRITE_EN = _en([
+    "git push", r"gh pr (?:merge|create)", "push files", r"push (?:to )?(?:origin|upstream|remote|git ?hub|git ?lab)",
+    r"git ?(?:hub|lab) (?:(?:create(?: or update)?|update) (?:file|branch|issue|pull request|ref)|push)",
+    r"merge (?:into|to) (?:main|master|default branch)", "apply migration",
+    r"send (?:(?:a|an) )?(?:email|mail|message|sms|dm)", "email blast", "mass email",
+    "post social", "post to social", "kubectl apply",
+    r"(?:then|also|and) (?:publish|deploy|tweet|refund|purchase|buy)",
+    r"(?:upload|post) (?:video )?to (?:you ?tube|tik ?tok|bilibili|xiao ?hong ?shu)",
+    r"publish (?:to|video|post|article|release)", r"deploy (?:to|app|service)",
+    r"(?:buy|purchase) (?:ads?|credits?|(?:a )?subscription)", r"pay (?:invoice|bill|order)",
     r"stripe\s+checkout", r"checkout\s+(?:session|flow)",
-    r"charge\s+(?:card|customer|user|account)", r"create\s+charge", "refund", "purchase", "buy",
+    r"charge\s+(?:card|customer|user|account)", r"create\s+charge",
     "place order", r"transfer\s+(?:fund|money|asset|balance)", "wire transfer",
     r"(?:create|publish|cut)\s+release",
 ])
-_EXTERNAL_ZH = _zh([
+_WRITE_ZH = _zh([
+    r"(?:推(?:送)?(?:到|至)|推送)\s*(?:远程|远端|仓库|分支|git(?:hub|lab)|origin)",
+    r"合并\s*(?:pr(?![a-z])|拉取请求|分支|(?:到|进|至)\s*(?:main|master|主分支|主干))",
+    r"(?:发|上传(?:视频|文章|内容)?)(?:到|至)\s*(?:小红书|公众号|抖音|视频号|微博|youtube|tiktok)",
     "一键发布", "自动发布", "定时发布", "批量发布", "对外发布", "发布到",
-    "发布(?:视频|文章|笔记|内容|帖子|动态|推文|文案)", "发布器", "发布工具", "群发",
-    "推送给", "上线", "一键部署", "自动部署", "部署(?:到|上线|服务|应用|线上|生产|脚本|工具)",
+    "发布(?:视频|文章|笔记|内容|帖子|动态|推文|文案|版本)", "群发", "推送给",
+    "一键部署", "自动部署", "部署(?:到|上线|服务|应用|线上|生产)",
+    "(?:后|并|再|直接|立即)(?:发布|部署|上线|支付|付款|转账|购买|下单)",
     "发送邮件", "发邮件", "发送短信", "发短信",
+    r"购买(?:套餐|广告|额度|订阅)", "投放广告", r"(?:支付|付款)\s*[¥￥$]?\s*\d",
     "(?:自动|一键|直接|执行|发起|确认)(?:支付|付款|转账|购买|下单)",
+])
+_EXTERNAL_EN = _en([
+    "publish", "deploy", "deployment", "tweet", "terraform", "payment", "stripe", "pay ?pal",
+    "refund", "purchase", "buy",
+])
+_EXTERNAL_ZH = _zh([
+    "发布器", "发布工具", "上线", "部署(?:脚本|工具)",
     "扣款", "退款", "转账", "下单", "收款", "支付(?:插件|接口|网关|工具|服务|请求|执行)",
     "生产环境",
 ])
 _EXTERNAL_RAW_ZH = _zh(["支付宝(?:支付|转账|收款|付款)"])  # checked before neutral words are stripped
 
 # Social platforms only count together with a publishing verb.
-_PLATFORM_EN = _en(["youtube", "tiktok", "bilibili", "xiaohongshu", "vercel", "netlify"])
+_PLATFORM_EN = _en(["you ?tube", "tik ?tok", "bilibili", "xiao ?hong ?shu", "vercel", "netlify"])
 _PLATFORM_ZH = _zh(["小红书", "抖音", "快手", "公众号", "微博", "视频号"])
 _PUBLISH_VERB_EN = _en(["publish", "post", "upload", "send", "submit", "schedule", "deploy"])
 _PUBLISH_VERB_ZH = _zh(["发布", "发送", "群发", "推送", "投放", "上传", "发表"])
@@ -192,9 +212,10 @@ _READONLY_ZH = _zh(["只读", "仅查询", "仅读取", "只查询", "不修改"
 # Cost. STRONG terms are safe to apply to individual tool names; HINT terms
 # (credit, balance, subscription ...) only make sense in prose descriptions.
 _COST_STRONG_EN = _en([
-    "paid", r"pay\s+per", "pay", "billing", "billed", r"price\s+per", r"paid\s+api",
-    "sora", "runway", "kling", "hailuo", "seedance", "luma", "pika", "suno", "udio",
-    "heygen", "synthesia", r"eleven ?labs", "midjourney", r"veo\d*",
+    "paid", r"pay\s+per", r"pay(?!\s+pal)", "billing", "billed", r"price\s+per", r"paid\s+api",
+    r"(?:buy|purchase) (?:credits?|(?:a )?subscription)", "create charge", "charge card", "transfer funds",
+    "sora", "runway", "kling", "hailuo", "seedance", "seed dance", "luma", "pika", "suno", "udio",
+    "hey ?gen", "synthesia", r"eleven ?labs", "mid ?journey", r"veo\d*",
     "generate video", "video generation", "text to video", "image to video",
     "txt2video", "img2video",
     r"credit\s+card", r"debit\s+card", r"(?:buy|purchase)\s+(?:ads?|advertis\w*)", r"ad\s+spend",
@@ -204,13 +225,14 @@ _COST_STRONG_ZH = _zh(["付费", "计费", "扣费", "充值", "算力", "视频
                        "文生视频", "按秒", "按量", "可灵", "即梦", "海螺",
                        # Spending money: cards, ad buys, explicit currency amounts.
                        "信用卡", "借记卡", "美元", "美金", "买广告", "购买广告", "广告费", "投放预算",
-                       r"(?:US)?\$\s*\d", r"\d\s*(?:元|块钱|美元|美金|USD|RMB)",
+                       "(?:自动|直接|发起|执行|确认|再|并|后)(?:付款|支付|转账)", "投放广告", "购买(?:套餐|广告|额度|订阅)",
+                       r"(?:US)?[$￥¥]\s*\d", r"\d\s*(?:元|块钱|美元|美金|USD|RMB)",
                        r"(?:花|付|支付|消费)\s*\d"])
 _COST_HINT_EN = _en(["credit", "subscription", r"account\s+balance", r"credit\s+balance"])
 _COST_HINT_ZH = _zh(["额度", "账户余额"])
 
 _COMPOSITE_EN = _en([r"git ?hub", r"git ?lab", "supabase", "postgres", "notion", "figma",
-                     "cloudflare", "mcp kling", "kie ai", r"comfy ?ui"])
+                     "cloud ?flare", "mcp kling", "kie ai", r"comfy ?ui"])
 
 
 # --------------------------------------------------------------------------- #
@@ -224,15 +246,15 @@ def _risk_signals(raw: str, norm: str, *, names_only: bool = False) -> dict:
 
     destructive = _find(_DESTRUCTIVE_EN, _DESTRUCTIVE_ZH, norm, zh_text)
 
+    writes = _find(_WRITE_EN, _WRITE_ZH, norm, zh_text.lower())
     external = _find(_EXTERNAL_EN, _EXTERNAL_ZH, norm, zh_text)
     external += [m.group(0) for m in _EXTERNAL_RAW_ZH.finditer(raw)]
     if (_PLATFORM_EN.search(norm) and _PUBLISH_VERB_EN.search(norm)) or (
-        _PLATFORM_ZH.search(raw) and _PUBLISH_VERB_ZH.search(raw)
+        _PLATFORM_ZH.search(zh_text) and _PUBLISH_VERB_ZH.search(zh_text)
     ):
         external.append("platform+publish")
     readonly = bool(_READONLY_EN.search(norm) or _READONLY_ZH.search(raw))
-    if readonly:
-        external = []
+    external = writes if readonly else list(dict.fromkeys(writes + external))
 
     cost = _find(_COST_STRONG_EN, _COST_STRONG_ZH, norm, zh_text)
     if not names_only:
@@ -240,10 +262,19 @@ def _risk_signals(raw: str, norm: str, *, names_only: bool = False) -> dict:
     return {"destructive": destructive, "external": external, "cost": cost, "read_only": readonly}
 
 
-def classify_text(text: str) -> dict:
-    """Classify a skill/MCP description into candidate tiers and a default gate."""
-    norm = normalize(text)
+def _classification(text: str, *, cost: object = None, permissions: object = None) -> dict:
+    """Classify once and merge declared risk flags before choosing a gate."""
+    norm = normalize(text, split_camel=True)
     sig = _risk_signals(text, norm)
+    perms = _parse_list_field(permissions)
+    declared = {p.lower() for p in perms}
+    if cost == "paid":
+        declared.add("paid")
+    for flag, field in (("destructive", "destructive"), ("external", "external"), ("paid", "cost")):
+        if flag in declared and not sig[field]:
+            sig[field].append(f"declared:{flag}")
+        if sig[field] and flag not in perms:
+            perms.append(flag)
     risk = sig["destructive"] + sig["external"]
 
     tiers = [t for t in TIER_ORDER if t in TIER_RE and _find(*TIER_RE[t], norm, text)]
@@ -264,6 +295,8 @@ def classify_text(text: str) -> dict:
         gate = "auto"
 
     return {
+        "cost": "paid" if sig["cost"] else ("free" if cost == "free" else "unknown"),
+        "permissions": perms,
         "candidate_tiers": tiers,
         "is_multi_tier_or_composite": is_composite,
         "default_gate": gate,
@@ -273,6 +306,14 @@ def classify_text(text: str) -> dict:
         "read_only_declared": sig["read_only"],
         "evidence": {"risk": risk, "cost": sig["cost"]},
     }
+
+
+def classify_text(text: str) -> dict:
+    """Classify a skill/MCP description into candidate tiers and a default gate."""
+    result = _classification(text)
+    # Keep the public --classify shape independent of inventory metadata.
+    del result["cost"], result["permissions"]
+    return result
 
 
 def classify_tool_name(name: str) -> dict:
@@ -318,6 +359,8 @@ def parse_frontmatter(raw: str) -> dict[str, str] | None:
         if val in _BLOCK_MARKERS:
             sep = "\n" if val.startswith("|") else " "
             val = sep.join(c for c in cont if c or sep == "\n")
+        elif not val and key in ("inputs", "outputs", "permissions"):
+            val = "\n".join(cont)
         elif cont:
             val = " ".join([val] + [c for c in cont if c]).strip()
         if len(val) >= 2 and val[0] == val[-1] and val[0] in "\"'":
@@ -330,7 +373,7 @@ def _parse_list_field(val: object) -> list[str]:
     if val is None:
         return []
     if isinstance(val, list):
-        return [str(x).strip() for x in val if str(x).strip()]
+        return [x.strip() for x in val if isinstance(x, str) and x.strip()]
     if isinstance(val, str):
         val = val.strip()
         if not val:
@@ -339,43 +382,24 @@ def _parse_list_field(val: object) -> list[str]:
             try:
                 parsed = json.loads(val)
                 if isinstance(parsed, list):
-                    return [str(x).strip() for x in parsed if str(x).strip()]
-            except (ValueError, json.JSONDecodeError):
+                    return _parse_list_field(parsed)
+            except (ValueError, RecursionError):
                 val = val[1:-1]
         lines = [line.strip().lstrip("-").strip() for line in val.splitlines() if line.strip()]
-        if len(lines) > 1 or (lines and val.strip().startswith("-")):
-            return [line for line in lines if line]
-        return [x.strip() for x in val.split(",") if x.strip()]
+        if len(lines) == 1 and not val.startswith("-"):
+            lines = [x.strip() for x in val.split(",")]
+        return [line.strip("'\"") for line in lines if line]
     return []
 
 
 def detect_cost(text: str, declared: str | None = None) -> str:
     """Determine cost field ("free", "paid", or "unknown")."""
-    if declared in ("free", "paid", "unknown"):
-        return declared
-    norm = normalize(text)
-    sig = _risk_signals(text, norm)
-    if sig["cost"]:
-        return "paid"
-    return "unknown"
+    return _classification(text, cost=declared)["cost"]
 
 
 def detect_permissions(text: str, declared: object = None) -> list[str]:
     """Extract permissions risk signals e.g. ["destructive", "external", "paid"]."""
-    if declared:
-        parsed = _parse_list_field(declared)
-        if parsed:
-            return parsed
-    norm = normalize(text)
-    sig = _risk_signals(text, norm)
-    perms: list[str] = []
-    if sig["destructive"]:
-        perms.append("destructive")
-    if sig["external"]:
-        perms.append("external")
-    if sig["cost"]:
-        perms.append("paid")
-    return perms
+    return _classification(text, permissions=declared)["permissions"]
 
 
 def mark_verified(entry: dict, probe_ok: bool = True) -> dict:
@@ -400,6 +424,26 @@ def is_available(entry: dict) -> bool:
     return entry.get("status") != "unavailable"
 
 
+def _inventory_fields(text: str, metadata: dict) -> dict:
+    status = "configured"
+    command = metadata.get("command")
+    if metadata.get("enabled") in (False, "false") or metadata.get("disabled") in (True, "true"):
+        status = "unavailable"
+    elif isinstance(command, str) and command.strip():
+        cmd = command.strip()
+        try:
+            if not any(shutil.which(part) or Path(part).is_file() for part in (cmd.split()[0], cmd)):
+                status = "unavailable"
+        except (OSError, ValueError):
+            status = "unavailable"
+    return {
+        **_classification(text, cost=metadata.get("cost"), permissions=metadata.get("permissions")),
+        "inputs": _parse_list_field(metadata.get("inputs")),
+        "outputs": _parse_list_field(metadata.get("outputs")),
+        "status": status,
+    }
+
+
 def parse_skill_frontmatter(skill_md: Path) -> dict | None:
     try:
         raw = skill_md.read_text(encoding="utf-8", errors="ignore")
@@ -412,31 +456,16 @@ def parse_skill_frontmatter(skill_md: Path) -> dict | None:
     desc = fm.get("description", "")
     if name == "eddyy-skill-orchestrator":
         return None
-    text = f"{name} {desc}"
-    cls = classify_text(text)
-    inputs = _parse_list_field(fm.get("inputs"))
-    outputs = _parse_list_field(fm.get("outputs"))
-    cost = detect_cost(text, declared=fm.get("cost"))
-    permissions = detect_permissions(text, declared=fm.get("permissions"))
-    status = "configured"
-    cmd = fm.get("command")
-    if isinstance(cmd, str) and cmd.strip():
-        cmd_name = cmd.strip().split()[0]
-        if not (shutil.which(cmd_name) or shutil.which(cmd.strip()) or Path(cmd_name).is_file() or Path(cmd.strip()).is_file()):
-            status = "unavailable"
-
     return {
         "name": name,
         "type": "skill",
         "path": str(skill_md),
         "description": desc[:240],
-        **cls,
-        "inputs": inputs,
-        "outputs": outputs,
-        "cost": cost,
-        "permissions": permissions,
-        "status": status,
+        **_inventory_fields(f"{name} {desc}", fm),
     }
+
+
+_INSTALL_TEMP = re.compile(r"eddyy-skill-orchestrator\.(?:new|old)-\d{14}(?:-\d+)?")
 
 
 def _iter_skill_md_files(root: Path) -> list[Path]:
@@ -444,14 +473,13 @@ def _iter_skill_md_files(root: Path) -> list[Path]:
 
     ``Path.rglob`` does not descend into symlinked directories, which breaks
     common "custom-skills -> real dir" installs. We walk with followlinks and
-    skip already-seen directory inodes so a symlink loop cannot hang. Files are
-    de-duplicated by resolved path so two links to the same skill count once.
+    skip already-seen directory inodes so a symlink loop cannot hang. The caller
+    de-duplicates files by resolved path across all roots.
     """
-    if not root.exists():
+    if not root.exists() or _INSTALL_TEMP.fullmatch(root.name):
         return []
     found: list[Path] = []
     seen_dirs: set[tuple[int, int]] = set()
-    seen_files: set[str] = set()
 
     def _dir_key(path: Path) -> tuple[int, int] | None:
         try:
@@ -469,7 +497,9 @@ def _iter_skill_md_files(root: Path) -> list[Path]:
         current = Path(dirpath)
         # Prune children that would re-enter an already-visited inode (loop).
         keep: list[str] = []
-        for name in dirnames:
+        for name in sorted(dirnames):
+            if _INSTALL_TEMP.fullmatch(name):
+                continue
             child = current / name
             key = _dir_key(child)
             if key is None:
@@ -481,15 +511,7 @@ def _iter_skill_md_files(root: Path) -> list[Path]:
         dirnames[:] = keep
 
         if "SKILL.md" in filenames:
-            skill_md = current / "SKILL.md"
-            try:
-                resolved = str(skill_md.resolve())
-            except OSError:
-                resolved = str(skill_md)
-            if resolved in seen_files:
-                continue
-            seen_files.add(resolved)
-            found.append(skill_md)
+            found.append(current / "SKILL.md")
 
     return sorted(found)
 
@@ -506,10 +528,16 @@ def scan_skills(roots: list[Path]) -> list[dict]:
     found: list[dict] = []
     candidates: dict[str, list[dict]] = {}
     order: list[str] = []
+    seen_files: set[Path] = set()
     for root in roots:
-        if not root.exists():
-            continue
         for skill_md in _iter_skill_md_files(root):
+            try:
+                resolved = skill_md.resolve()
+            except (OSError, RuntimeError):
+                continue
+            if resolved in seen_files or not resolved.is_file():
+                continue
+            seen_files.add(resolved)
             info = parse_skill_frontmatter(skill_md)
             if not info:
                 continue
@@ -541,32 +569,62 @@ scan_skills.last_collisions: list[dict] = []  # type: ignore[attr-defined]
 # --------------------------------------------------------------------------- #
 # MCP configs (classification sees name + command + args + url host only)
 # --------------------------------------------------------------------------- #
+# Credentials also occur in CLI flags. Do not let a token like "read-only"
+# suppress a write hint, or a URL query containing "deploy" create one.
+_PRIVATE_FLAG = re.compile(
+    r"(?:-H|-e|--?[\w.-]*(?:token|secret|password|passwd|key|auth|authorization|cookie|"
+    r"headers?|env|credentials?)|(?:authorization|bearer|[\w.-]+_(?:key|token|password|secret)))",
+    re.IGNORECASE,
+)
+
+
+def _url_host(url: str) -> str:
+    try:
+        return urlparse(url).hostname or ""
+    except ValueError:
+        return ""
+
+
 def _classifiable_text(name: str, cfg: object) -> str:
-    """Build the text we classify. Deliberately excludes env, headers and any secret."""
+    """Use names, non-credential arguments and URL hosts. Never inspect env or headers."""
     parts = [name]
     if isinstance(cfg, dict):
         command = cfg.get("command")
+        words: list[str] = []
         if isinstance(command, str):
-            parts.append(command)
+            try:
+                words = shlex.split(command, posix=False)
+            except ValueError:
+                words = command.split()[:1]
         args = cfg.get("args")
         if isinstance(args, list):
-            parts.extend(a for a in args if isinstance(a, str))
+            words.extend(a for a in args if isinstance(a, str))
+        tokens = iter(words)
+        for token in tokens:
+            token = token.strip().strip("'\"")
+            flag = re.split(r"[=:\s]", token, maxsplit=1)[0]
+            if _PRIVATE_FLAG.fullmatch(flag):
+                if flag == token:
+                    next(tokens, None)
+                continue
+            if "://" in token:
+                value = token.partition("=")[2] if token.startswith("-") else token
+                parts.append(_url_host(value))
+            else:
+                parts.append(token)
         url = cfg.get("url")
         if isinstance(url, str):
-            host = urlparse(url).hostname
-            if host:
-                parts.append(host)
+            parts.append(_url_host(url))
     return " ".join(parts)
 
 
 def _server_dicts(data: dict) -> list[dict]:
     dicts = []
-    top = data.get("mcpServers") or (data.get("mcp") or {}).get("servers")
-    if isinstance(top, dict):
-        dicts.append(top)
-    codex_top = data.get("mcp_servers")
-    if isinstance(codex_top, dict):
-        dicts.append(codex_top)
+    mcp = data.get("mcp")
+    for group in (data.get("mcpServers"), mcp.get("servers") if isinstance(mcp, dict) else None,
+                  data.get("mcp_servers")):
+        if isinstance(group, dict):
+            dicts.append(group)
     projects = data.get("projects")  # ~/.claude.json keeps per-project servers here
     if isinstance(projects, dict):
         for proj in projects.values():
@@ -589,7 +647,7 @@ def scan_mcp_configs(config_paths: list[Path]) -> list[dict]:
                 data = tomllib.loads(raw)
             else:
                 data = json.loads(raw)
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             continue
         if not isinstance(data, dict):
             continue
@@ -601,28 +659,15 @@ def scan_mcp_configs(config_paths: list[Path]) -> list[dict]:
                     continue
                 seen.add(srv_name)
                 text = _classifiable_text(srv_name, srv_cfg)
-                cls = classify_text(text)
-                inputs = _parse_list_field(srv_cfg.get("inputs"))
-                outputs = _parse_list_field(srv_cfg.get("outputs"))
-                cost = detect_cost(text, declared=srv_cfg.get("cost"))
-                permissions = detect_permissions(text, declared=srv_cfg.get("permissions"))
-                status = "configured"
-                cmd = srv_cfg.get("command")
-                if isinstance(cmd, str) and cmd.strip():
-                    cmd_str = cmd.strip()
-                    cmd_bin = cmd_str.split()[0]
-                    if not (shutil.which(cmd_str) or shutil.which(cmd_bin) or Path(cmd_str).is_file() or Path(cmd_bin).is_file()):
-                        status = "unavailable"
+                fields = _inventory_fields(text, srv_cfg)
+                url = srv_cfg.get("url")
+                if "url" in srv_cfg and (not isinstance(url, str) or not _url_host(url)):
+                    fields["status"] = "unavailable"
                 servers.append({
                     "name": srv_name,
                     "type": "mcp_server",
                     "source_config": str(cfg_path),
-                    **cls,
-                    "inputs": inputs,
-                    "outputs": outputs,
-                    "cost": cost,
-                    "permissions": permissions,
-                    "status": status,
+                    **fields,
                 })
     return servers
 
@@ -704,7 +749,7 @@ def main(argv: list[str] | None = None) -> int:
     verified_names = {n.strip() for item in args.verified for n in item.split(",") if n.strip()}
     if verified_names:
         for entry in skills + mcps:
-            if entry.get("name") in verified_names:
+            if entry.get("name") in verified_names and is_available(entry):
                 mark_verified(entry, True)
     payload = {
         "Note": ("Advisory heuristics over names/descriptions only. Tools with "

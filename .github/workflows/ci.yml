@@ -18,11 +18,11 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        python-version: ["3.9", "3.11", "3.13"]
-        exclude:
-          # 3.9 is not available on the latest Windows images; keep Linux as the
-          # oldest-version gate.
-          - os: windows-latest
+        python-version: ["3.11", "3.13"]
+        include:
+          # Python 3.9 has no setup-python build for Ubuntu 26.04. Keep the
+          # oldest supported interpreter on 24.04 and current tests on latest.
+          - os: ubuntu-24.04
             python-version: "3.9"
     steps:
       - name: Checkout repository
