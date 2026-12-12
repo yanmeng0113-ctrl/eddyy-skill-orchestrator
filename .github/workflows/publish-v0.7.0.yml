@@ -1,0 +1,103 @@
+name: Publish v0.7.0
+on:
+  push:
+    branches: [release/publish-v0.7.0]
+permissions:
+  contents: write
+concurrency: eddyy-release-v0.7.0
+jobs:
+  publish:
+    if: github.repository == 'yanmeng0113-ctrl/eddyy-skill-orchestrator' && github.ref == 'refs/heads/release/publish-v0.7.0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      RELEASE_SHA: 27b8c460c9d61f343848f3a32b0ff3873c96c33d
+      ARCHIVE: eddyy-skill-orchestrator-0.7.0.zip
+      GH_REPO: yanmeng0113-ctrl/eddyy-skill-orchestrator
+    steps:
+      - name: Check out the immutable tested main commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 27b8c460c9d61f343848f3a32b0ff3873c96c33d
+          persist-credentials: false
+      - name: Build and smoke test the source-only package
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
+          python3 - <<'PY'
+          import datetime
+          import os
+          import subprocess
+          import zipfile
+          from pathlib import Path
+          sha = os.environ['RELEASE_SHA']
+          stamp = int(subprocess.check_output(['git', 'show', '-s', '--format=%ct', sha]))
+          date = datetime.datetime.fromtimestamp(stamp, datetime.timezone.utc).timetuple()[:6]
+          paths = subprocess.check_output(['git', 'ls-tree', '-r', '--name-only', sha, '--',
+              'LICENSE', 'SKILL.md', 'install.sh', 'agents', 'assets', 'references', 'scripts']).decode().splitlines()
+          assert len(paths) == 12
+          with zipfile.ZipFile(os.environ['ARCHIVE'], 'w', zipfile.ZIP_STORED) as package:
+              package.comment = sha.encode()
+              for path in paths:
+                  info = zipfile.ZipInfo('eddyy-skill-orchestrator/' + path, date)
+                  info.create_system = 3
+                  info.external_attr = (0o100755 if path == 'install.sh' else 0o100644) << 16
+                  package.writestr(info, subprocess.check_output(['git', 'show', sha + ':' + path]))
+          PY
+          sha256sum "$ARCHIVE" > "$ARCHIVE.sha256"
+          sha256sum -c "$ARCHIVE.sha256"
+          work="$(mktemp -d)"
+          unzip -q "$ARCHIVE" -d "$work"
+          cd "$work/eddyy-skill-orchestrator"
+          bash install.sh --target "$work/skills" --no-scan
+          cd "$work/skills/eddyy-skill-orchestrator"
+          python3 -I -B scripts/validate_pipeline.py assets/example-pipeline.json
+          python3 -I -B scripts/checkpoint_state.py --file "$work/test.json" init --scope "v0.7.0 install check"
+          python3 -I -B scripts/checkpoint_state.py --file "$work/test.json" budget --approved 0.30 --spent 0.10 --next-cost 0.20
+      - name: Verify package digest and publish once
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          echo 'd1f42c929952e8935fa775e6a1cb256ddcf0e52b5042aedffa0d13da5b3141ed  eddyy-skill-orchestrator-0.7.0.zip' | sha256sum -c -
+          test "$(gh api "repos/$GH_REPO/branches/main" --jq '.commit.sha')" = "$RELEASE_SHA"
+          test "$(gh api "repos/$GH_REPO/actions/runs/48969606947" --jq '.conclusion')" = success
+          test -z "$(git ls-remote "https://github.com/$GH_REPO.git" refs/tags/v0.7.0)"
+          cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
+          ## Eddyy Skill Orchestrator v0.7.0
+
+          工作流恢复与费用控制升级。多个本地进程可以安全更新同一份断点。外部请求超时后，可先挂起相关节点，核对原单再决定是否重试。主工具与备用工具使用相同的预算和操作检查。
+
+          - **Resume safely.** Serialize local checkpoint updates, preserve independent work and restore pending approvals after repairs.
+          - **Reconcile uncertain requests.** Use `node-hold` to prevent a retry or fallback while the original request is unresolved. Record a verified result with `--evidence`.
+          - **Check the full plan.** Validate dependencies, primary and fallback actions, nested budgets and decimal costs. Detect mixed read/write instructions in English and Chinese.
+          - **Upgrade safely.** Check destinations, retain the previous install and restore it if activation fails. Include Codex display metadata.
+
+          ### Install / 安装
+
+          Download `eddyy-skill-orchestrator-0.7.0.zip` below, verify the included checksum and extract outside your skills directory. Run `bash install.sh` from the extracted folder. For a manual upgrade, keep the full `scripts/` directory together. Register upstream nodes first and reconcile any outstanding requests before switching to an older CLI.
+
+          ### Verification
+
+          [Five CI jobs passed on Windows and Linux](https://github.com/yanmeng0113-ctrl/eddyy-skill-orchestrator/actions/runs/48969606947). The suite includes 167 tests with platform-specific skips. The ZIP was verified with an isolated installation and CLI smoke tests. Budget checks do not reserve funds or contact billing providers.
+
+          - Commit [27b8c460](https://github.com/yanmeng0113-ctrl/eddyy-skill-orchestrator/commit/27b8c460c9d61f343848f3a32b0ff3873c96c33d)
+          - ZIP SHA-256 `d1f42c929952e8935fa775e6a1cb256ddcf0e52b5042aedffa0d13da5b3141ed`
+          - [Full changes since v0.6.2](https://github.com/yanmeng0113-ctrl/eddyy-skill-orchestrator/compare/v0.6.2...v0.7.0)
+          NOTES
+          gh release create v0.7.0 "$ARCHIVE" "$ARCHIVE.sha256" --repo "$GH_REPO" --target "$RELEASE_SHA" \
+            --latest --title "v0.7.0 — Reliable workflow recovery and budget checks" --notes-file "$RUNNER_TEMP/notes.md"
+      - name: Download the public assets and verify the tag and checksums
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/commits/v0.7.0" --jq .sha)" = "$RELEASE_SHA"
+          gh release download v0.7.0 --repo "$GH_REPO" --dir "$RUNNER_TEMP/check"
+          cmp "$ARCHIVE" "$RUNNER_TEMP/check/$ARCHIVE"
+          cmp "$ARCHIVE.sha256" "$RUNNER_TEMP/check/$ARCHIVE.sha256"
+          cd "$RUNNER_TEMP/check"
+          sha256sum -c "$ARCHIVE.sha256"
